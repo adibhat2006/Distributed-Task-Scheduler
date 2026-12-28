@@ -6,9 +6,11 @@ import com.taskscheduler.worker.handler.HandlerRegistry;
 import com.taskscheduler.worker.handler.TaskHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
+import redis.clients.jedis.exceptions.JedisException;
 
 import java.time.Duration;
 import java.util.Optional;
@@ -16,7 +18,7 @@ import java.util.UUID;
 
 /**
  * Main worker loop: moves a task ID to its processing list, claims it, executes it,
- * and marks it COMPLETED or DEAD.
+ * and marks it COMPLETED or DEAD. Handles Redis disconnects and graceful shutdown.
  */
 @Component
 public class WorkerLoop implements SmartLifecycle {
@@ -27,6 +29,8 @@ public class WorkerLoop implements SmartLifecycle {
     private final TaskRepository taskRepository;
     private final HandlerRegistry handlerRegistry;
     private final Duration pollTimeout;
+    private final long reconnectDelayMs;
+    private final long shutdownTimeoutMs;
 
     private volatile boolean running = false;
     private Thread loopThread;
@@ -34,10 +38,22 @@ public class WorkerLoop implements SmartLifecycle {
     public WorkerLoop(
             TaskRepository taskRepository,
             HandlerRegistry handlerRegistry,
-            @Value("${worker.poll-timeout-seconds:2}") long pollTimeoutSeconds) {
+            long pollTimeoutSeconds) {
+        this(taskRepository, handlerRegistry, pollTimeoutSeconds, 1000L, 30_000L);
+    }
+
+    @Autowired
+    public WorkerLoop(
+            TaskRepository taskRepository,
+            HandlerRegistry handlerRegistry,
+            @Value("${worker.poll-timeout-seconds:2}") long pollTimeoutSeconds,
+            @Value("${worker.reconnect-delay-ms:1000}") long reconnectDelayMs,
+            @Value("${worker.shutdown-timeout-ms:30000}") long shutdownTimeoutMs) {
         this.taskRepository = taskRepository;
         this.handlerRegistry = handlerRegistry;
         this.pollTimeout = Duration.ofSeconds(Math.max(1, pollTimeoutSeconds));
+        this.reconnectDelayMs = Math.max(100L, reconnectDelayMs);
+        this.shutdownTimeoutMs = Math.max(1000L, shutdownTimeoutMs);
     }
 
     public String getWorkerId() {
@@ -59,11 +75,15 @@ public class WorkerLoop implements SmartLifecycle {
     public void stop() {
         running = false;
         if (loopThread != null) {
-            loopThread.interrupt();
+            // Wait for any in-flight task to finish before interrupting.
             try {
-                loopThread.join(5000);
+                loopThread.join(shutdownTimeoutMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+            if (loopThread.isAlive()) {
+                log.warn("Worker {} did not finish within {} ms, interrupting", workerId, shutdownTimeoutMs);
+                loopThread.interrupt();
             }
         }
         log.info("Stopped worker loop for workerId={}", workerId);
@@ -78,6 +98,12 @@ public class WorkerLoop implements SmartLifecycle {
         while (running && !Thread.currentThread().isInterrupted()) {
             try {
                 processOne(pollTimeout);
+            } catch (JedisException e) {
+                if (running) {
+                    log.warn("Redis connection error on workerId={}, retrying in {} ms: {}",
+                            workerId, reconnectDelayMs, e.getMessage());
+                    sleepQuietly(reconnectDelayMs);
+                }
             } catch (Exception e) {
                 if (running) {
                     log.error("Unexpected error in worker loop (workerId={})", workerId, e);
@@ -115,5 +141,13 @@ public class WorkerLoop implements SmartLifecycle {
             taskRepository.moveToDead(taskId, workerId, attempts, ex.getMessage());
         }
         return true;
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

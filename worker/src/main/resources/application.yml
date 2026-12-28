@@ -5,3 +5,5 @@ redis:
 
 worker:
   poll-timeout-seconds: 2
+  reconnect-delay-ms: 1000
+  shutdown-timeout-ms: 30000
