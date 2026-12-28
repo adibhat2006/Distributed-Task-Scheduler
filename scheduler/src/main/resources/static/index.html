@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Distributed Task Scheduler Dashboard</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+    <div>
+        <h1>Distributed Task Scheduler</h1>
+        <p class="subtitle">At-least-once Redis-backed task queue &amp; worker monitor</p>
+    </div>
+    <span id="poll-status" class="badge badge-live">Polling every 2s</span>
+</header>
+
+<main>
+    <section class="cards" id="metrics-cards">
+        <div class="card"><span class="label">PENDING</span><strong id="count-PENDING">0</strong></div>
+        <div class="card"><span class="label">RUNNING</span><strong id="count-RUNNING">0</strong></div>
+        <div class="card"><span class="label">RETRY_WAIT</span><strong id="count-RETRY_WAIT">0</strong></div>
+        <div class="card"><span class="label">COMPLETED</span><strong id="count-COMPLETED">0</strong></div>
+        <div class="card"><span class="label">DEAD</span><strong id="count-DEAD">0</strong></div>
+        <div class="card"><span class="label">WORKERS (ALIVE / KNOWN)</span><strong id="count-WORKERS">0 / 0</strong></div>
+    </section>
+
+    <section class="panel">
+        <h2>Submit Task</h2>
+        <form id="submit-form" class="form-grid">
+            <label>
+                Type
+                <select id="task-type" name="type">
+                    <option value="SEND_EMAIL">SEND_EMAIL</option>
+                    <option value="RESIZE_IMAGE">RESIZE_IMAGE</option>
+                </select>
+            </label>
+            <label>
+                Duration (ms)
+                <input id="task-duration" type="number" min="0" max="120000" value="500" required>
+            </label>
+            <label>
+                Fail Rate (0 to 1)
+                <input id="task-fail-rate" type="number" min="0" max="1" step="0.1" value="0" required>
+            </label>
+            <label>
+                Max Attempts
+                <input id="task-max-attempts" type="number" min="1" max="20" value="5" required>
+            </label>
+            <div class="form-actions">
+                <button type="submit">Submit Task</button>
+            </div>
+        </form>
+        <p id="submit-feedback" class="feedback" aria-live="polite"></p>
+    </section>
+
+    <section class="panel">
+        <h2>Workers</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>Worker ID</th>
+                <th>Status</th>
+                <th>Current Processing Tasks</th>
+            </tr>
+            </thead>
+            <tbody id="workers-body"></tbody>
+        </table>
+    </section>
+
+    <section class="panel">
+        <div class="panel-header">
+            <h2>Tasks</h2>
+            <div class="controls">
+                <label>
+                    Status
+                    <select id="status-filter">
+                        <option value="">ALL</option>
+                        <option value="PENDING">PENDING</option>
+                        <option value="RUNNING">RUNNING</option>
+                        <option value="RETRY_WAIT">RETRY_WAIT</option>
+                        <option value="COMPLETED">COMPLETED</option>
+                        <option value="DEAD">DEAD</option>
+                    </select>
+                </label>
+                <button type="button" id="prev-page">Prev</button>
+                <span id="page-info">Page 1</span>
+                <button type="button" id="next-page">Next</button>
+            </div>
+        </div>
+        <table>
+            <thead>
+            <tr>
+                <th>ID</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Attempts</th>
+                <th>Owner</th>
+                <th>Error</th>
+                <th>Updated</th>
+                <th>Action</th>
+            </tr>
+            </thead>
+            <tbody id="tasks-body"></tbody>
+        </table>
+    </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

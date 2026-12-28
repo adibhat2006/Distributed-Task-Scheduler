@@ -13,6 +13,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -258,6 +262,68 @@ public class RedisTaskRepository implements TaskRepository {
         );
         try (Jedis jedis = jedisPool.getResource()) {
             return ((Number) jedis.eval(reapWorkerScript, keys, args)).intValue();
+        }
+    }
+
+    @Override
+    public Map<TaskStatus, Long> countByStatus() {
+        Map<TaskStatus, Long> counts = new EnumMap<>(TaskStatus.class);
+        try (Jedis jedis = jedisPool.getResource()) {
+            for (TaskStatus status : TaskStatus.values()) {
+                counts.put(status, jedis.scard(RedisKeys.statusSet(status)));
+            }
+        }
+        return counts;
+    }
+
+    @Override
+    public List<Task> findTasks(TaskStatus status, int page, int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        Set<String> ids = new LinkedHashSet<>();
+        try (Jedis jedis = jedisPool.getResource()) {
+            if (status != null) {
+                ids.addAll(jedis.smembers(RedisKeys.statusSet(status)));
+            } else {
+                for (TaskStatus s : TaskStatus.values()) {
+                    ids.addAll(jedis.smembers(RedisKeys.statusSet(s)));
+                }
+            }
+            List<Task> tasks = new ArrayList<>(ids.size());
+            for (String id : ids) {
+                Map<String, String> fields = jedis.hgetAll(RedisKeys.task(id));
+                if (fields != null && !fields.isEmpty()) {
+                    tasks.add(Task.fromHash(fields));
+                }
+            }
+            tasks.sort(Comparator.comparingLong(Task::getUpdatedAt).reversed());
+            int fromIndex = safePage * safeSize;
+            if (fromIndex >= tasks.size()) {
+                return List.of();
+            }
+            int toIndex = Math.min(fromIndex + safeSize, tasks.size());
+            return List.copyOf(tasks.subList(fromIndex, toIndex));
+        }
+    }
+
+    @Override
+    public long countTasks(TaskStatus status) {
+        try (Jedis jedis = jedisPool.getResource()) {
+            if (status != null) {
+                return jedis.scard(RedisKeys.statusSet(status));
+            }
+            long total = 0;
+            for (TaskStatus s : TaskStatus.values()) {
+                total += jedis.scard(RedisKeys.statusSet(s));
+            }
+            return total;
+        }
+    }
+
+    @Override
+    public List<String> getWorkerProcessingTasks(String workerId) {
+        try (Jedis jedis = jedisPool.getResource()) {
+            return jedis.lrange(RedisKeys.processingQueue(workerId), 0, -1);
         }
     }
 

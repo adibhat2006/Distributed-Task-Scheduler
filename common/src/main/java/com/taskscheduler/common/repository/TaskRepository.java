@@ -1,8 +1,11 @@
 package com.taskscheduler.common.repository;
 
 import com.taskscheduler.common.model.Task;
+import com.taskscheduler.common.model.TaskStatus;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -76,4 +79,24 @@ public interface TaskRepository {
      * Atomically recovers tasks from a dead worker's processing list and removes it from workers.
      */
     int reapDeadWorker(String workerId);
+
+    /**
+     * Returns task counts grouped by {@link TaskStatus}.
+     */
+    Map<TaskStatus, Long> countByStatus();
+
+    /**
+     * Returns a paginated list of tasks (optionally filtered by status), sorted newest first.
+     */
+    List<Task> findTasks(TaskStatus status, int page, int size);
+
+    /**
+     * Returns total number of tasks matching the optional status filter.
+     */
+    long countTasks(TaskStatus status);
+
+    /**
+     * Returns task IDs currently in a worker's processing list.
+     */
+    List<String> getWorkerProcessingTasks(String workerId);
 }
