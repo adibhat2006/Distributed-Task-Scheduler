@@ -1,0 +1,17 @@
+# Build outputs
+target/
+*.class
+*.jar
+*.war
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDE & OS files
+.vscode/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
