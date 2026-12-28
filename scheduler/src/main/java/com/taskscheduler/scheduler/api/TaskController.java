@@ -73,4 +73,17 @@ public class TaskController {
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
+
+    @PostMapping("/{id}/retry")
+    public ResponseEntity<TaskResponse> retryDeadTask(@PathVariable("id") String id) {
+        TaskRepository.RetryOutcome outcome = taskRepository.retryDeadTask(id);
+        return switch (outcome) {
+            case NOT_FOUND -> ResponseEntity.notFound().build();
+            case NOT_DEAD -> throw new IllegalStateException("Only DEAD tasks can be retried");
+            case QUEUED -> taskRepository.findById(id)
+                    .map(TaskResponse::from)
+                    .map(ResponseEntity::ok)
+                    .orElseGet(() -> ResponseEntity.notFound().build());
+        };
+    }
 }

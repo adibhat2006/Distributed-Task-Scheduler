@@ -28,14 +28,18 @@ public class RedisTaskRepository implements TaskRepository {
     private final String enqueueScript;
     private final String claimScript;
     private final String completeScript;
-    private final String deadScript;
+    private final String failScript;
+    private final String moveDueDelayedScript;
+    private final String retryDeadScript;
 
     public RedisTaskRepository(JedisPool jedisPool) {
         this.jedisPool = jedisPool;
         this.enqueueScript = loadScript("/lua/enqueue.lua");
         this.claimScript = loadScript("/lua/claim.lua");
         this.completeScript = loadScript("/lua/complete.lua");
-        this.deadScript = loadScript("/lua/dead.lua");
+        this.failScript = loadScript("/lua/fail.lua");
+        this.moveDueDelayedScript = loadScript("/lua/move_due_delayed.lua");
+        this.retryDeadScript = loadScript("/lua/retry_dead.lua");
     }
 
     @Override
@@ -137,12 +141,14 @@ public class RedisTaskRepository implements TaskRepository {
     }
 
     @Override
-    public boolean moveToDead(String taskId, String workerId, int expectedAttempts, String errorMessage) {
+    public FailOutcome fail(String taskId, String workerId, int expectedAttempts, String errorMessage, long dueAtMs) {
         List<String> keys = List.of(
                 RedisKeys.task(taskId),
                 RedisKeys.statusSet(TaskStatus.RUNNING),
+                RedisKeys.statusSet(TaskStatus.RETRY_WAIT),
                 RedisKeys.statusSet(TaskStatus.DEAD),
                 RedisKeys.processingQueue(workerId),
+                RedisKeys.QUEUE_DELAYED,
                 RedisKeys.QUEUE_DEAD
         );
         List<String> args = List.of(
@@ -150,16 +156,62 @@ public class RedisTaskRepository implements TaskRepository {
                 workerId,
                 String.valueOf(expectedAttempts),
                 errorMessage == null ? "Unknown error" : errorMessage,
+                String.valueOf(dueAtMs),
                 String.valueOf(System.currentTimeMillis())
         );
         try (Jedis jedis = jedisPool.getResource()) {
-            long updated = ((Number) jedis.eval(deadScript, keys, args)).longValue();
-            if (updated == 0) {
-                log.warn("Rejected dead-letter transition for task {} by worker {} (attempt {})",
-                        taskId, workerId, expectedAttempts);
-                return false;
+            long code = ((Number) jedis.eval(failScript, keys, args)).longValue();
+            if (code == 1L) {
+                return FailOutcome.RETRY_WAIT;
             }
-            return true;
+            if (code == 2L) {
+                return FailOutcome.DEAD;
+            }
+            log.warn("Rejected failure transition for task {} by worker {} (attempt {})",
+                    taskId, workerId, expectedAttempts);
+            return FailOutcome.REJECTED;
+        }
+    }
+
+    @Override
+    public int moveDueDelayedTasks(long nowMs, int batchSize) {
+        List<String> keys = List.of(
+                RedisKeys.QUEUE_DELAYED,
+                RedisKeys.QUEUE_PENDING,
+                RedisKeys.statusSet(TaskStatus.RETRY_WAIT),
+                RedisKeys.statusSet(TaskStatus.PENDING)
+        );
+        List<String> args = List.of(
+                String.valueOf(nowMs),
+                String.valueOf(Math.max(1, batchSize))
+        );
+        try (Jedis jedis = jedisPool.getResource()) {
+            return ((Number) jedis.eval(moveDueDelayedScript, keys, args)).intValue();
+        }
+    }
+
+    @Override
+    public RetryOutcome retryDeadTask(String taskId) {
+        List<String> keys = List.of(
+                RedisKeys.task(taskId),
+                RedisKeys.statusSet(TaskStatus.DEAD),
+                RedisKeys.statusSet(TaskStatus.PENDING),
+                RedisKeys.QUEUE_DEAD,
+                RedisKeys.QUEUE_PENDING
+        );
+        List<String> args = List.of(
+                taskId,
+                String.valueOf(System.currentTimeMillis())
+        );
+        try (Jedis jedis = jedisPool.getResource()) {
+            long code = ((Number) jedis.eval(retryDeadScript, keys, args)).longValue();
+            if (code == 1L) {
+                return RetryOutcome.QUEUED;
+            }
+            if (code == -1L) {
+                return RetryOutcome.NOT_FOUND;
+            }
+            return RetryOutcome.NOT_DEAD;
         }
     }
 

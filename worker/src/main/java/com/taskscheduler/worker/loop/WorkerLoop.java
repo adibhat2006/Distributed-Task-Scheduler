@@ -2,6 +2,8 @@ package com.taskscheduler.worker.loop;
 
 import com.taskscheduler.common.model.Task;
 import com.taskscheduler.common.repository.TaskRepository;
+import com.taskscheduler.common.retry.ExponentialBackoff;
+import com.taskscheduler.common.retry.RetryPolicy;
 import com.taskscheduler.worker.handler.HandlerRegistry;
 import com.taskscheduler.worker.handler.TaskHandler;
 import org.slf4j.Logger;
@@ -28,6 +30,7 @@ public class WorkerLoop implements SmartLifecycle {
     private final String workerId = UUID.randomUUID().toString();
     private final TaskRepository taskRepository;
     private final HandlerRegistry handlerRegistry;
+    private final RetryPolicy retryPolicy;
     private final Duration pollTimeout;
     private final long reconnectDelayMs;
     private final long shutdownTimeoutMs;
@@ -51,6 +54,7 @@ public class WorkerLoop implements SmartLifecycle {
             @Value("${worker.shutdown-timeout-ms:30000}") long shutdownTimeoutMs) {
         this.taskRepository = taskRepository;
         this.handlerRegistry = handlerRegistry;
+        this.retryPolicy = new ExponentialBackoff();
         this.pollTimeout = Duration.ofSeconds(Math.max(1, pollTimeoutSeconds));
         this.reconnectDelayMs = Math.max(100L, reconnectDelayMs);
         this.shutdownTimeoutMs = Math.max(1000L, shutdownTimeoutMs);
@@ -137,8 +141,10 @@ public class WorkerLoop implements SmartLifecycle {
             handler.handle(task);
             taskRepository.complete(taskId, workerId, attempts);
         } catch (Exception ex) {
-            log.warn("Task {} failed on attempt {}: {}", taskId, attempts, ex.getMessage());
-            taskRepository.moveToDead(taskId, workerId, attempts, ex.getMessage());
+            long dueAtMs = System.currentTimeMillis() + retryPolicy.nextDelayMs(attempts);
+            TaskRepository.FailOutcome outcome = taskRepository.fail(
+                    taskId, workerId, attempts, ex.getMessage(), dueAtMs);
+            log.warn("Task {} failed on attempt {} -> {}: {}", taskId, attempts, outcome, ex.getMessage());
         }
         return true;
     }

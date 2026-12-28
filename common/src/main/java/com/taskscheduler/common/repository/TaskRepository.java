@@ -10,6 +10,18 @@ import java.util.Optional;
  */
 public interface TaskRepository {
 
+    enum FailOutcome {
+        RETRY_WAIT,
+        DEAD,
+        REJECTED
+    }
+
+    enum RetryOutcome {
+        QUEUED,
+        NOT_FOUND,
+        NOT_DEAD
+    }
+
     void enqueue(Task task);
 
     Optional<Task> findById(String id);
@@ -30,7 +42,17 @@ public interface TaskRepository {
     boolean complete(String taskId, String workerId, int expectedAttempts);
 
     /**
-     * Records an error and moves a task to DEAD if status is RUNNING and owner + attempts match.
+     * Handles a task failure: schedules RETRY_WAIT in delayed queue or moves to DEAD at maxAttempts.
      */
-    boolean moveToDead(String taskId, String workerId, int expectedAttempts, String errorMessage);
+    FailOutcome fail(String taskId, String workerId, int expectedAttempts, String errorMessage, long dueAtMs);
+
+    /**
+     * Atomically moves due tasks from queue:delayed to queue:pending.
+     */
+    int moveDueDelayedTasks(long nowMs, int batchSize);
+
+    /**
+     * Resets a DEAD task's attempts and moves it back to PENDING.
+     */
+    RetryOutcome retryDeadTask(String taskId);
 }

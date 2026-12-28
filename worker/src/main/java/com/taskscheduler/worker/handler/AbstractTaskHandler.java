@@ -7,6 +7,8 @@ import com.taskscheduler.common.model.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.ThreadLocalRandom;
+
 /**
  * Base handler providing JSON payload parsing, simulated work duration, and logging.
  */
@@ -35,6 +37,14 @@ public abstract class AbstractTaskHandler implements TaskHandler {
                 Thread.currentThread().interrupt();
                 throw new TaskExecutionException("Task execution interrupted", e);
             }
+        }
+
+        double failRate = payload.hasNonNull("failRate") ? payload.get("failRate").asDouble(0.0) : 0.0;
+        if (failRate < 0.0 || failRate > 1.0) {
+            throw new TaskExecutionException("failRate must be between 0 and 1");
+        }
+        if (failRate > 0.0 && ThreadLocalRandom.current().nextDouble() < failRate) {
+            throw new TaskExecutionException("Simulated failure (failRate=" + failRate + ")");
         }
 
         doExecute(task, payload);
