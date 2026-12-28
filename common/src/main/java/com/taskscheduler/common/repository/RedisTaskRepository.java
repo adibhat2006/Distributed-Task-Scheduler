@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Jedis-backed implementation of {@link TaskRepository} using Lua scripts for atomic transitions.
@@ -31,6 +32,7 @@ public class RedisTaskRepository implements TaskRepository {
     private final String failScript;
     private final String moveDueDelayedScript;
     private final String retryDeadScript;
+    private final String reapWorkerScript;
 
     public RedisTaskRepository(JedisPool jedisPool) {
         this.jedisPool = jedisPool;
@@ -40,6 +42,7 @@ public class RedisTaskRepository implements TaskRepository {
         this.failScript = loadScript("/lua/fail.lua");
         this.moveDueDelayedScript = loadScript("/lua/move_due_delayed.lua");
         this.retryDeadScript = loadScript("/lua/retry_dead.lua");
+        this.reapWorkerScript = loadScript("/lua/reap_worker.lua");
     }
 
     @Override
@@ -212,6 +215,49 @@ public class RedisTaskRepository implements TaskRepository {
                 return RetryOutcome.NOT_FOUND;
             }
             return RetryOutcome.NOT_DEAD;
+        }
+    }
+
+    @Override
+    public void sendHeartbeat(String workerId, int ttlSeconds) {
+        try (Jedis jedis = jedisPool.getResource()) {
+            jedis.setex(RedisKeys.workerHeartbeat(workerId), ttlSeconds, String.valueOf(System.currentTimeMillis()));
+            jedis.sadd(RedisKeys.WORKERS, workerId);
+        }
+    }
+
+    @Override
+    public Set<String> getKnownWorkers() {
+        try (Jedis jedis = jedisPool.getResource()) {
+            return jedis.smembers(RedisKeys.WORKERS);
+        }
+    }
+
+    @Override
+    public boolean isWorkerAlive(String workerId) {
+        try (Jedis jedis = jedisPool.getResource()) {
+            return jedis.exists(RedisKeys.workerHeartbeat(workerId));
+        }
+    }
+
+    @Override
+    public int reapDeadWorker(String workerId) {
+        List<String> keys = List.of(
+                RedisKeys.workerHeartbeat(workerId),
+                RedisKeys.processingQueue(workerId),
+                RedisKeys.WORKERS,
+                RedisKeys.QUEUE_PENDING,
+                RedisKeys.QUEUE_DEAD,
+                RedisKeys.statusSet(TaskStatus.PENDING),
+                RedisKeys.statusSet(TaskStatus.RUNNING),
+                RedisKeys.statusSet(TaskStatus.DEAD)
+        );
+        List<String> args = List.of(
+                workerId,
+                String.valueOf(System.currentTimeMillis())
+        );
+        try (Jedis jedis = jedisPool.getResource()) {
+            return ((Number) jedis.eval(reapWorkerScript, keys, args)).intValue();
         }
     }
 

@@ -4,6 +4,7 @@ import com.taskscheduler.common.model.Task;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Persistence and atomic queue operations for tasks.
@@ -55,4 +56,24 @@ public interface TaskRepository {
      * Resets a DEAD task's attempts and moves it back to PENDING.
      */
     RetryOutcome retryDeadTask(String taskId);
+
+    /**
+     * Refreshes the worker's heartbeat key with TTL and ensures its ID is in the workers set.
+     */
+    void sendHeartbeat(String workerId, int ttlSeconds);
+
+    /**
+     * Returns all known worker IDs from the workers set.
+     */
+    Set<String> getKnownWorkers();
+
+    /**
+     * Checks whether a worker's heartbeat key currently exists.
+     */
+    boolean isWorkerAlive(String workerId);
+
+    /**
+     * Atomically recovers tasks from a dead worker's processing list and removes it from workers.
+     */
+    int reapDeadWorker(String workerId);
 }
